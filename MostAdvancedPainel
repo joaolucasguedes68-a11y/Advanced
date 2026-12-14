@@ -1,0 +1,877 @@
+--[[
+    ADVANCED PANEL V3 (com movimento)
+    Interface local para Delta Executor - Android
+    Recursos: GUI, abas, FPS, cronometro, FOV, mira, notificacoes,
+    configuracoes, tema azul/preto e aba Movimento
+    (velocidade, pulo, gravidade e voo).
+]]
+
+-- Se o painel ja estiver aberto, fecha a versao antiga antes de abrir outra
+if _G.AdvancedPanelV3_Cleanup then
+    pcall(_G.AdvancedPanelV3_Cleanup)
+end
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+local function GetCamera()
+    return workspace.CurrentCamera
+end
+
+local function GetHumanoid()
+    local character = Player.Character
+    return character and character:FindFirstChildOfClass("Humanoid")
+end
+
+local function GetRoot()
+    local character = Player.Character
+    return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+local BLUE = Color3.fromRGB(0, 145, 255)
+local DARK = Color3.fromRGB(12, 16, 25)
+local PANEL = Color3.fromRGB(19, 25, 38)
+local WHITE = Color3.fromRGB(240, 245, 255)
+
+-- Valores originais do jogo (usados para restaurar)
+local startHumanoid = GetHumanoid()
+local Defaults = {
+    Speed = startHumanoid and startHumanoid.WalkSpeed or 16,
+    Jump = (startHumanoid and startHumanoid.UseJumpPower) and startHumanoid.JumpPower or 50,
+    JumpHeight = startHumanoid and startHumanoid.JumpHeight or 7.2,
+    Gravity = workspace.Gravity,
+    FOV = GetCamera().FieldOfView,
+}
+
+local Connections = {}
+local Settings = {
+    Crosshair = false,
+    Notifications = true,
+    NightMode = false,
+    FOV = Defaults.FOV,
+
+    SpeedEnabled = false,
+    Speed = Defaults.Speed,
+
+    JumpEnabled = false,
+    Jump = Defaults.Jump,
+
+    GravityEnabled = false,
+    Gravity = Defaults.Gravity,
+
+    FlyEnabled = false,
+    FlySpeed = 60,
+}
+
+local StartedAt = os.clock()
+local FPS = 0
+local FrameCount = 0
+local LastFPSUpdate = os.clock()
+local Minimized = false
+local SelectedTab = "Início"
+local HomeFPS, HomeTime
+
+local function Connect(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(Connections, connection)
+    return connection
+end
+
+local function Create(class, properties, parent)
+    local object = Instance.new(class)
+    for key, value in pairs(properties or {}) do
+        object[key] = value
+    end
+    object.Parent = parent
+    return object
+end
+
+----------------------------------------------------------------------
+-- INTERFACE BASE
+----------------------------------------------------------------------
+
+local ScreenGui = Create("ScreenGui", {
+    Name = "AdvancedPanelV3",
+    ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+}, PlayerGui)
+
+-- Mira central
+local Crosshair = Create("TextLabel", {
+    Name = "Crosshair",
+    Size = UDim2.fromOffset(30, 30),
+    Position = UDim2.new(0.5, -15, 0.5, -15),
+    BackgroundTransparency = 1,
+    Text = "+",
+    TextColor3 = BLUE,
+    TextSize = 26,
+    Font = Enum.Font.GothamBold,
+    Visible = false
+}, ScreenGui)
+
+local Main = Create("Frame", {
+    Name = "Main",
+    Size = UDim2.fromOffset(350, 420),
+    Position = UDim2.new(0.5, -175, 0.5, -210),
+    BackgroundColor3 = DARK,
+    BorderSizePixel = 0
+}, ScreenGui)
+
+Create("UICorner", {CornerRadius = UDim.new(0, 12)}, Main)
+Create("UIStroke", {
+    Color = BLUE,
+    Thickness = 1.5,
+    Transparency = 0.15
+}, Main)
+
+local Header = Create("Frame", {
+    Size = UDim2.new(1, 0, 0, 48),
+    BackgroundColor3 = PANEL,
+    BorderSizePixel = 0
+}, Main)
+
+Create("UICorner", {CornerRadius = UDim.new(0, 12)}, Header)
+
+Create("TextLabel", {
+    Size = UDim2.new(1, -105, 1, 0),
+    Position = UDim2.fromOffset(12, 0),
+    BackgroundTransparency = 1,
+    Text = "ADVANCED PANEL V3",
+    TextColor3 = WHITE,
+    TextSize = 15,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, Header)
+
+local function MakeButton(parent, text, position, size)
+    local button = Create("TextButton", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = PANEL,
+        Text = text,
+        TextColor3 = WHITE,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        AutoButtonColor = false,
+        BorderSizePixel = 0
+    }, parent)
+
+    Create("UICorner", {CornerRadius = UDim.new(0, 7)}, button)
+
+    -- Conexoes diretas: somem junto com o botao quando a pagina troca
+    button.MouseEnter:Connect(function()
+        TweenService:Create(button, TweenInfo.new(0.15), {
+            BackgroundColor3 = Color3.fromRGB(30, 55, 85)
+        }):Play()
+    end)
+
+    button.MouseLeave:Connect(function()
+        TweenService:Create(button, TweenInfo.new(0.15), {
+            BackgroundColor3 = PANEL
+        }):Play()
+    end)
+
+    return button
+end
+
+local Minimize = MakeButton(
+    Header, "—", UDim2.new(1, -76, 0, 9), UDim2.fromOffset(28, 28)
+)
+
+local Close = MakeButton(
+    Header, "X", UDim2.new(1, -40, 0, 9), UDim2.fromOffset(28, 28)
+)
+
+local Body = Create("Frame", {
+    Position = UDim2.fromOffset(0, 48),
+    Size = UDim2.new(1, 0, 1, -48),
+    BackgroundTransparency = 1
+}, Main)
+
+local Sidebar = Create("Frame", {
+    Position = UDim2.fromOffset(8, 8),
+    Size = UDim2.new(0, 105, 1, -16),
+    BackgroundColor3 = PANEL,
+    BorderSizePixel = 0
+}, Body)
+
+Create("UICorner", {CornerRadius = UDim.new(0, 9)}, Sidebar)
+
+local TabList = Create("Frame", {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1
+}, Sidebar)
+
+Create("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, TabList)
+
+local Content = Create("Frame", {
+    Position = UDim2.fromOffset(121, 8),
+    Size = UDim2.new(1, -129, 1, -16),
+    BackgroundColor3 = PANEL,
+    BorderSizePixel = 0
+}, Body)
+
+Create("UICorner", {CornerRadius = UDim.new(0, 9)}, Content)
+
+local PageTitle = Create("TextLabel", {
+    Position = UDim2.fromOffset(12, 8),
+    Size = UDim2.new(1, -24, 0, 28),
+    BackgroundTransparency = 1,
+    Text = "Início",
+    TextColor3 = BLUE,
+    TextSize = 17,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, Content)
+
+local Page = Create("ScrollingFrame", {
+    Position = UDim2.fromOffset(8, 42),
+    Size = UDim2.new(1, -16, 1, -50),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = BLUE,
+    CanvasSize = UDim2.new()
+}, Content)
+
+local PageLayout = Create("UIListLayout", {
+    Padding = UDim.new(0, 7),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, Page)
+
+Connect(PageLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
+    Page.CanvasSize = UDim2.fromOffset(0, PageLayout.AbsoluteContentSize.Y + 10)
+end)
+
+-- Botoes flutuantes de voo (subir / descer)
+local FlyButtons = Create("Frame", {
+    Name = "FlyButtons",
+    Size = UDim2.fromOffset(64, 120),
+    Position = UDim2.new(1, -80, 0.5, -60),
+    BackgroundTransparency = 1,
+    Visible = false
+}, ScreenGui)
+
+local FlyState = {BV = nil, BG = nil, Up = false, Down = false}
+
+local function HoldButton(button, key)
+    local function isPress(input)
+        return input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch
+    end
+
+    button.InputBegan:Connect(function(input)
+        if isPress(input) then FlyState[key] = true end
+    end)
+
+    button.InputEnded:Connect(function(input)
+        if isPress(input) then FlyState[key] = false end
+    end)
+end
+
+local FlyUp = MakeButton(
+    FlyButtons, "SOBE", UDim2.fromOffset(0, 0), UDim2.fromOffset(64, 56)
+)
+local FlyDown = MakeButton(
+    FlyButtons, "DESCE", UDim2.fromOffset(0, 64), UDim2.fromOffset(64, 56)
+)
+FlyUp.BackgroundColor3 = Color3.fromRGB(0, 70, 120)
+FlyDown.BackgroundColor3 = Color3.fromRGB(0, 70, 120)
+HoldButton(FlyUp, "Up")
+HoldButton(FlyDown, "Down")
+
+----------------------------------------------------------------------
+-- NOTIFICACOES
+----------------------------------------------------------------------
+
+local function Notify(message)
+    if not Settings.Notifications then return end
+
+    local notification = Create("TextLabel", {
+        Size = UDim2.fromOffset(240, 42),
+        Position = UDim2.new(1, 10, 0, 15),
+        BackgroundColor3 = PANEL,
+        Text = message,
+        TextColor3 = WHITE,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextWrapped = true,
+        ZIndex = 10
+    }, ScreenGui)
+
+    Create("UICorner", {CornerRadius = UDim.new(0, 8)}, notification)
+    Create("UIStroke", {Color = BLUE, Thickness = 1}, notification)
+
+    TweenService:Create(notification, TweenInfo.new(0.25), {
+        Position = UDim2.new(1, -250, 0, 15)
+    }):Play()
+
+    task.delay(2.5, function()
+        if notification.Parent then
+            notification:Destroy()
+        end
+    end)
+end
+
+----------------------------------------------------------------------
+-- SISTEMA DE MOVIMENTO
+----------------------------------------------------------------------
+
+local function RestoreSpeed()
+    local humanoid = GetHumanoid()
+    if humanoid then
+        humanoid.WalkSpeed = Defaults.Speed
+    end
+end
+
+local function RestoreJump()
+    local humanoid = GetHumanoid()
+    if humanoid then
+        if humanoid.UseJumpPower then
+            humanoid.JumpPower = Defaults.Jump
+        else
+            humanoid.JumpHeight = Defaults.JumpHeight
+        end
+    end
+end
+
+local function RestoreGravity()
+    workspace.Gravity = Defaults.Gravity
+end
+
+local function StopFly()
+    FlyState.Up = false
+    FlyState.Down = false
+
+    if FlyState.BV then
+        FlyState.BV:Destroy()
+        FlyState.BV = nil
+    end
+    if FlyState.BG then
+        FlyState.BG:Destroy()
+        FlyState.BG = nil
+    end
+
+    local humanoid = GetHumanoid()
+    if humanoid then
+        humanoid.PlatformStand = false
+    end
+
+    FlyButtons.Visible = false
+end
+
+local function UpdateFly()
+    local root = GetRoot()
+    local humanoid = GetHumanoid()
+    if not (root and humanoid and humanoid.Health > 0) then return end
+
+    -- (Re)cria os controladores de voo, inclusive depois de respawn
+    if not FlyState.BV or FlyState.BV.Parent ~= root then
+        if FlyState.BV then FlyState.BV:Destroy() end
+        if FlyState.BG then FlyState.BG:Destroy() end
+
+        FlyState.BV = Create("BodyVelocity", {
+            MaxForce = Vector3.new(1e9, 1e9, 1e9),
+            Velocity = Vector3.zero
+        }, root)
+
+        FlyState.BG = Create("BodyGyro", {
+            MaxTorque = Vector3.new(1e9, 1e9, 1e9),
+            P = 9e4,
+            D = 1e3,
+            CFrame = root.CFrame
+        }, root)
+    end
+
+    humanoid.PlatformStand = true
+
+    local look = GetCamera().CFrame.LookVector
+    local move = humanoid.MoveDirection
+    local velocity = move * Settings.FlySpeed
+
+    local flat = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude > 0.01 then
+        local flatUnit = flat.Unit
+        -- Joystick para frente voa na direcao em que a camera olha (sobe/desce)
+        local forward = move:Dot(flatUnit)
+        local pitch = math.clamp(look.Y / math.max(flat.Magnitude, 0.2), -3, 3)
+        velocity += Vector3.new(0, pitch * forward * Settings.FlySpeed, 0)
+
+        FlyState.BG.CFrame = CFrame.lookAt(root.Position, root.Position + flatUnit)
+    end
+
+    local vertical = (FlyState.Up and 1 or 0) - (FlyState.Down and 1 or 0)
+    velocity += Vector3.new(0, vertical * Settings.FlySpeed, 0)
+
+    FlyState.BV.Velocity = velocity
+end
+
+local function ResetMovement()
+    Settings.SpeedEnabled = false
+    Settings.Speed = Defaults.Speed
+    Settings.JumpEnabled = false
+    Settings.Jump = Defaults.Jump
+    Settings.GravityEnabled = false
+    Settings.Gravity = Defaults.Gravity
+    Settings.FlyEnabled = false
+    Settings.FlySpeed = 60
+
+    RestoreSpeed()
+    RestoreJump()
+    RestoreGravity()
+    StopFly()
+end
+
+-- Aplica os valores continuamente (muitos jogos resetam WalkSpeed/Jump)
+Connect(RunService.Heartbeat, function()
+    local humanoid = GetHumanoid()
+
+    if humanoid then
+        if Settings.SpeedEnabled then
+            humanoid.WalkSpeed = Settings.Speed
+        end
+
+        if Settings.JumpEnabled then
+            if humanoid.UseJumpPower then
+                humanoid.JumpPower = Settings.Jump
+            else
+                humanoid.JumpHeight = Settings.Jump / 50 * 7.2
+            end
+        end
+    end
+
+    if Settings.GravityEnabled then
+        workspace.Gravity = Settings.Gravity
+    end
+
+    if Settings.FlyEnabled then
+        UpdateFly()
+    end
+end)
+
+-- Teclado (PC): E sobe, Q desce
+Connect(UserInputService.InputBegan, function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.E then
+        FlyState.Up = true
+    elseif input.KeyCode == Enum.KeyCode.Q then
+        FlyState.Down = true
+    end
+end)
+
+Connect(UserInputService.InputEnded, function(input)
+    if input.KeyCode == Enum.KeyCode.E then
+        FlyState.Up = false
+    elseif input.KeyCode == Enum.KeyCode.Q then
+        FlyState.Down = false
+    end
+end)
+
+----------------------------------------------------------------------
+-- COMPONENTES DE PAGINA
+----------------------------------------------------------------------
+
+local function ClearPage()
+    for _, child in ipairs(Page:GetChildren()) do
+        if child ~= PageLayout then
+            child:Destroy()
+        end
+    end
+end
+
+local function AddLabel(text, height)
+    return Create("TextLabel", {
+        Size = UDim2.new(1, -4, 0, height or 34),
+        BackgroundColor3 = DARK,
+        Text = text,
+        TextColor3 = WHITE,
+        TextSize = 12,
+        Font = Enum.Font.Gotham,
+        TextWrapped = true,
+        BorderSizePixel = 0
+    }, Page)
+end
+
+local function AddSection(text)
+    return Create("TextLabel", {
+        Size = UDim2.new(1, -4, 0, 22),
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = BLUE,
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, Page)
+end
+
+local function AddButton(text, callback)
+    local button = MakeButton(
+        Page,
+        text,
+        UDim2.new(),
+        UDim2.new(1, -4, 0, 38)
+    )
+
+    button.Activated:Connect(callback)
+    return button
+end
+
+local function AddToggle(name, initial, callback)
+    local enabled = initial
+    local button
+
+    button = AddButton(
+        name .. ": " .. (enabled and "ON" or "OFF"),
+        function()
+            enabled = not enabled
+            button.Text = name .. ": " .. (enabled and "ON" or "OFF")
+            callback(enabled)
+        end
+    )
+
+    return button
+end
+
+-- Linha com botoes - e + para ajustar um valor de Settings
+local function AddStepper(title, key, step, minValue, maxValue)
+    local row = Create("Frame", {
+        Size = UDim2.new(1, -4, 0, 40),
+        BackgroundColor3 = DARK,
+        BorderSizePixel = 0
+    }, Page)
+    Create("UICorner", {CornerRadius = UDim.new(0, 7)}, row)
+
+    local minus = MakeButton(
+        row, "-", UDim2.fromOffset(4, 5), UDim2.fromOffset(34, 30)
+    )
+    local plus = MakeButton(
+        row, "+", UDim2.new(1, -38, 0, 5), UDim2.fromOffset(34, 30)
+    )
+
+    local label = Create("TextLabel", {
+        Position = UDim2.fromOffset(42, 0),
+        Size = UDim2.new(1, -84, 1, 0),
+        BackgroundTransparency = 1,
+        TextColor3 = WHITE,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextWrapped = true
+    }, row)
+
+    local function refresh()
+        local value = math.floor(Settings[key] * 10 + 0.5) / 10
+        label.Text = title .. ": " .. tostring(value)
+    end
+
+    local function change(direction)
+        Settings[key] = math.clamp(Settings[key] + step * direction, minValue, maxValue)
+        refresh()
+    end
+
+    minus.Activated:Connect(function() change(-1) end)
+    plus.Activated:Connect(function() change(1) end)
+
+    refresh()
+    return row
+end
+
+----------------------------------------------------------------------
+-- PAGINAS
+----------------------------------------------------------------------
+
+local function SetPage(name)
+    SelectedTab = name
+    PageTitle.Text = name
+    ClearPage()
+    HomeFPS, HomeTime = nil, nil
+
+    if name == "Início" then
+        AddLabel("ADVANCED PANEL V3")
+        AddLabel("Executando no cliente")
+        HomeFPS = AddLabel("FPS: " .. FPS)
+        HomeTime = AddLabel("Sessão: " .. math.floor(os.clock() - StartedAt) .. " segundos")
+        AddLabel("Jogador: " .. Player.Name)
+
+    elseif name == "Personagem" then
+        AddLabel("Informações do personagem")
+
+        AddButton("Atualizar informações", function()
+            local humanoid = GetHumanoid()
+
+            if humanoid then
+                Notify("Vida: " .. math.floor(humanoid.Health))
+            else
+                Notify("Personagem indisponível")
+            end
+        end)
+
+    elseif name == "Movimento" then
+        AddSection("Velocidade")
+
+        AddToggle("Velocidade", Settings.SpeedEnabled, function(value)
+            Settings.SpeedEnabled = value
+            if not value then RestoreSpeed() end
+            Notify(value and "Velocidade ativada" or "Velocidade restaurada")
+        end)
+        AddStepper("Velocidade", "Speed", 4, 1, 300)
+
+        AddSection("Pulo")
+
+        AddToggle("Altura do pulo", Settings.JumpEnabled, function(value)
+            Settings.JumpEnabled = value
+            if not value then RestoreJump() end
+            Notify(value and "Pulo ativado" or "Pulo restaurado")
+        end)
+        AddStepper("Pulo", "Jump", 10, 10, 500)
+
+        AddSection("Gravidade")
+
+        AddToggle("Gravidade", Settings.GravityEnabled, function(value)
+            Settings.GravityEnabled = value
+            if not value then RestoreGravity() end
+            Notify(value and "Gravidade ativada" or "Gravidade restaurada")
+        end)
+        AddStepper("Gravidade", "Gravity", 10, 0, 400)
+
+        AddSection("Voo")
+
+        AddToggle("Voo", Settings.FlyEnabled, function(value)
+            Settings.FlyEnabled = value
+            if value then
+                FlyButtons.Visible = true
+                Notify("Voo ativado")
+            else
+                StopFly()
+                Notify("Voo desativado")
+            end
+        end)
+        AddStepper("Velocidade do voo", "FlySpeed", 10, 10, 300)
+
+        AddLabel(
+            "Use o joystick para voar na direção da câmera. "
+            .. "SOBE/DESCE na tela (ou E/Q no PC) mudam a altura.",
+            62
+        )
+
+        AddButton("Restaurar movimento", function()
+            ResetMovement()
+            Notify("Movimento restaurado")
+            SetPage("Movimento")
+        end)
+
+        AddButton("Consultar velocidade atual", function()
+            local humanoid = GetHumanoid()
+
+            if humanoid then
+                Notify("Velocidade: " .. humanoid.WalkSpeed)
+            else
+                Notify("Personagem indisponível")
+            end
+        end)
+
+    elseif name == "Visual" then
+        AddLabel("Personalização visual")
+
+        AddToggle("Mira central", Settings.Crosshair, function(value)
+            Settings.Crosshair = value
+            Crosshair.Visible = value
+            Notify(value and "Mira ativada" or "Mira desativada")
+        end)
+
+        AddButton("FOV -", function()
+            Settings.FOV = math.clamp(Settings.FOV - 5, 40, 120)
+            GetCamera().FieldOfView = Settings.FOV
+            Notify("FOV: " .. Settings.FOV)
+        end)
+
+        AddButton("FOV +", function()
+            Settings.FOV = math.clamp(Settings.FOV + 5, 40, 120)
+            GetCamera().FieldOfView = Settings.FOV
+            Notify("FOV: " .. Settings.FOV)
+        end)
+
+        AddButton("Restaurar FOV", function()
+            Settings.FOV = Defaults.FOV
+            GetCamera().FieldOfView = Defaults.FOV
+            Notify("FOV restaurado")
+        end)
+
+    elseif name == "Ferramentas" then
+        AddLabel("Ferramentas locais")
+
+        AddButton("Mostrar coordenadas", function()
+            local root = GetRoot()
+
+            if root then
+                local p = root.Position
+                Notify(string.format("X %.1f | Y %.1f | Z %.1f", p.X, p.Y, p.Z))
+            else
+                Notify("Personagem indisponível")
+            end
+        end)
+
+        AddButton("Ver tempo de sessão", function()
+            Notify("Sessão: " .. math.floor(os.clock() - StartedAt) .. " segundos")
+        end)
+
+    elseif name == "Ambiente" then
+        AddLabel("Preferências visuais locais")
+
+        AddToggle("Modo noturno", Settings.NightMode, function(value)
+            Settings.NightMode = value
+            Lighting.ClockTime = value and 0 or 14
+            Notify(value and "Modo noturno ativado" or "Modo diurno ativado")
+        end)
+
+    elseif name == "Config" then
+        AddLabel("Configurações do painel")
+
+        AddToggle("Notificações", Settings.Notifications, function(value)
+            Settings.Notifications = value
+        end)
+
+        AddButton("Restaurar configurações", function()
+            Settings.FOV = Defaults.FOV
+            Settings.Crosshair = false
+            Settings.NightMode = false
+            Settings.Notifications = true
+            GetCamera().FieldOfView = Defaults.FOV
+            Crosshair.Visible = false
+            Lighting.ClockTime = 14
+            ResetMovement()
+            Notify("Configurações restauradas")
+            SetPage("Config")
+        end)
+
+        AddButton("Fechar painel", function()
+            if _G.AdvancedPanelV3_Cleanup then
+                _G.AdvancedPanelV3_Cleanup()
+            end
+        end)
+    end
+end
+
+local Tabs = {
+    "Início",
+    "Personagem",
+    "Movimento",
+    "Visual",
+    "Ferramentas",
+    "Ambiente",
+    "Config"
+}
+
+for index, tabName in ipairs(Tabs) do
+    local button = MakeButton(
+        TabList,
+        tabName,
+        UDim2.new(),
+        UDim2.new(1, -10, 0, 38)
+    )
+
+    button.LayoutOrder = index
+
+    Connect(button.Activated, function()
+        SetPage(tabName)
+    end)
+end
+
+----------------------------------------------------------------------
+-- FECHAR / MINIMIZAR / ARRASTAR
+----------------------------------------------------------------------
+
+local function ClosePanel()
+    -- Desfaz tudo que o painel alterou no personagem e no mundo
+    ResetMovement()
+    GetCamera().FieldOfView = Defaults.FOV
+
+    for _, connection in ipairs(Connections) do
+        connection:Disconnect()
+    end
+    table.clear(Connections)
+
+    ScreenGui:Destroy()
+    _G.AdvancedPanelV3_Cleanup = nil
+end
+
+_G.AdvancedPanelV3_Cleanup = ClosePanel
+
+Connect(Minimize.Activated, function()
+    Minimized = not Minimized
+    Body.Visible = not Minimized
+    Main.Size = Minimized
+        and UDim2.fromOffset(350, 48)
+        or UDim2.fromOffset(350, 420)
+    Minimize.Text = Minimized and "+" or "—"
+end)
+
+Connect(Close.Activated, ClosePanel)
+
+-- Arrastar painel com mouse ou toque
+local dragging = false
+local dragStart
+local startPosition
+
+Connect(Header.InputBegan, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = Main.Position
+    end
+end)
+
+Connect(UserInputService.InputChanged, function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - dragStart
+        Main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+Connect(UserInputService.InputEnded, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+-- Monitoramento de FPS
+Connect(RunService.RenderStepped, function()
+    FrameCount += 1
+
+    local now = os.clock()
+    if now - LastFPSUpdate >= 1 then
+        FPS = FrameCount
+        FrameCount = 0
+        LastFPSUpdate = now
+
+        if HomeFPS and HomeFPS.Parent then
+            HomeFPS.Text = "FPS: " .. FPS
+        end
+
+        if HomeTime and HomeTime.Parent then
+            HomeTime.Text = "Sessão: " .. math.floor(now - StartedAt) .. " segundos"
+        end
+    end
+end)
+
+SetPage("Início")
+Notify("Advanced Panel V3 carregado")
